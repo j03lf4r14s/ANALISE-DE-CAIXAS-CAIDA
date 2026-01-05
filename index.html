@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Detector de Padrão de Queda de Conexão</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+body { font-family: Arial; background:#f8fafc; padding:20px }
+table { width:100%; border-collapse:collapse; margin-top:15px }
+th, td { border:1px solid #ccc; padding:6px; vertical-align:middle }
+th { background:#e2e8f0 }
+.success { color:green; font-weight:bold }
+.alert { color:red; font-weight:bold }
+a { color:#1d4ed8; text-decoration:none }
+a:hover { text-decoration:underline }
+
+.copy-btn {
+  margin-left:6px;
+  padding:2px 6px;
+  font-size:12px;
+  cursor:pointer;
+  border:1px solid #94a3b8;
+  background:#e2e8f0;
+  border-radius:4px;
+}
+.copy-btn:hover { background:#cbd5e1 }
+</style>
+</head>
+
+<body>
+
+<h2>📊 Detector de Padrão de Queda de Conexão</h2>
+<input type="file" id="fileInput" accept=".xlsx,.csv">
+<div id="resultado"></div>
+
+<script>
+document.getElementById("fileInput").addEventListener("change", e => {
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const wb = XLSX.read(ev.target.result, { type:"array" });
+    const sh = wb.Sheets[wb.SheetNames[0]];
+    analisar(XLSX.utils.sheet_to_json(sh, { defval:"" }));
+  };
+  reader.readAsArrayBuffer(e.target.files[0]);
+});
+
+function copiarTexto(texto, botao){
+  navigator.clipboard.writeText(texto).then(()=>{
+    const original = botao.innerText;
+    botao.innerText = "✔ Copiado";
+    setTimeout(()=>botao.innerText = original, 1200);
+  });
+}
+
+function analisar(dados){
+  const div = document.getElementById("resultado");
+  div.innerHTML = "";
+
+  const grupos = {};
+
+  dados.forEach(l => {
+    const cliente = l["Cliente"]?.trim();
+    const olt = l["Transmissor"]?.trim();
+    const caixa = l["Caixa de atendimento"]?.trim();
+    let rawData = l["Última conexão final"];
+
+    if (!cliente || !olt || !caixa || !rawData) return;
+
+    let data;
+    if (typeof rawData === "number") {
+      if (rawData <= 1) return;
+      const d = XLSX.SSF.parse_date_code(rawData);
+      data = new Date(d.y, d.m - 1, d.d, d.H, d.M, d.S);
+    } else {
+      data = new Date(rawData.replace(/\./g, ":"));
+      if (isNaN(data)) return;
+    }
+
+    const endereco = l["Endereco"]
+      ? `${l["Endereco"]} ${l["Numero"] || ""} - ${l["Bairro"] || ""}`
+      : "Sem facilidade";
+
+    const chave = `${olt} | ${caixa}`;
+    if (!grupos[chave]) grupos[chave] = [];
+    grupos[chave].push({ cliente, data, olt, caixa, endereco });
+  });
+
+  const resultado = [];
+  const limiteMin = 15;
+  const minimoClientes = 2;
+
+  for (const chave in grupos) {
+    const lista = grupos[chave].sort((a,b)=>a.data-b.data);
+
+    for (let i=0; i<lista.length; i++) {
+      const bloco=[lista[i]];
+      for (let j=i+1; j<lista.length; j++) {
+        const diff = (lista[j].data - lista[i].data)/60000;
+        if (diff <= limiteMin) bloco.push(lista[j]);
+      }
+      if (bloco.length >= minimoClientes) {
+        resultado.push({ olt:lista[i].olt, caixa:lista[i].caixa, clientes:bloco });
+        break;
+      }
+    }
+  }
+
+  if (!resultado.length) {
+    div.innerHTML = "<p class='alert'>⚠️ Nenhum padrão detectado.</p>";
+    return;
+  }
+
+  div.innerHTML = `<p class="success">✅ ${resultado.length} padrões detectados</p>`;
+
+  resultado.forEach(g => {
+    let html = `
+      <h3>
+        📡 OLT: ${g.olt} |
+        📦 Caixa: ${g.caixa}
+        <button class="copy-btn"
+          onclick="copiarTexto('${g.caixa.replace(/'/g,"\\'")}', this)">
+          📋 Copiar Caixa
+        </button>
+      </h3>
+
+      <table>
+      <tr>
+        <th>Cliente</th>
+        <th>Endereço do Cliente</th>
+        <th>Última Conexão</th>
+      </tr>
+    `;
+
+    g.clientes.forEach(c => {
+      html += `
+        <tr>
+          <td>
+            ${c.cliente}
+            <button class="copy-btn"
+              onclick="copiarTexto('${c.cliente.replace(/'/g,"\\'")}', this)">
+              📋 Copiar
+            </button>
+          </td>
+          <td>
+            <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.endereco)}" target="_blank">
+              📍 ${c.endereco}
+            </a>
+          </td>
+          <td>${c.data.toLocaleString()}</td>
+        </tr>
+      `;
+    });
+
+    html += "</table>";
+    div.innerHTML += html;
+  });
+}
+</script>
+
+</body>
+</html>
